@@ -95,6 +95,9 @@ SC_STOP_AT=40 python3 segments.py --name think --segments 1 --thinking 1 --stop-
 ```
 With Docker running, any task also runs under Harbor: `harbor run -p curriculum/eval/place -a oracle`. All 852 folders score 1.0 this way with Harbor 0.30.0.
 
+## The tasks as a download
+All 852 Harbor tasks are in one zip on the [v1.0 release](https://github.com/FelixW1020/success-checks/releases/tag/v1.0): https://github.com/FelixW1020/success-checks/releases/download/v1.0/tasks.zip . `./reproduce.sh --free` rebuilds the same folders from seeds.
+
 ## The trained weights
 The final LoRA adapter (rank 32, 5.1 GB, for `Qwen/Qwen3.6-35B-A3B-FP8`) is at https://huggingface.co/swim2433/success-checks-qwen3.6-35b-lora with a model card. All scores here were measured on the training service's copy; loading the export with Transformers and PEFT is untested.
 
