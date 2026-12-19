@@ -1,0 +1,42 @@
+Let me break down the requirements:
+
+1. `valve` points at its -90 degree mark, within 10 degrees either way. This means the valve angle should be between -100 degrees and -80 degrees (or in radians, between -100*pi/180 and -80*pi/180).
+
+2. `drawer` is open at least 23 cm. This means the drawer joint value should be >= 0.23 metres (since positions are in metres).
+
+3. `purple_tube` has been let go: neither gripper is holding it. This means `scene["grippers"]["left"]["holding"]` should not be "purple_tube" and `scene["grippers"]["right"]["holding"]` should not be "purple_tube".
+
+Let me write the code:
+
+```python
+import math
+
+def success(scene):
+    # Check valve angle: should be -90 degrees, within 10 degrees either way
+    # So valve angle should be between -100 and -80 degrees
+    # Convert to radians: -100 * pi / 180 to -80 * pi / 180
+    valve_angle = scene["joints"]["valve"]
+    valve_angle_degrees = valve_angle * 180 / math.pi
+    valve_ok = -100 <= valve_angle_degrees <= -80
+    
+    # Check drawer is open at least 23 cm (0.23 metres)
+    drawer_open = scene["joints"]["drawer"] >= 0.23
+    
+    # Check purple tube is not held by either gripper
+    purple_tube_not_held = (
+        scene["grippers"]["left"]["holding"] != "purple_tube" and
+        scene["grippers"]["right"]["holding"] != "purple_tube"
+    )
+    
+    return valve_ok and drawer_open and purple_tube_not_held
+```
+
+Wait, let me reconsider the valve angle. The problem says "within 10 degrees either way" from -90 degrees. So that's -90 ± 10 degrees, which means from -100 to -80 degrees. That's what I have.
+
+Actually, I need to be careful about the drawer. The problem says "open at least 23 cm". If the drawer is a sliding joint with 30 cm of travel, then 0 is fully closed and 30 cm (0.3 m) is fully open. So "open at least 23 cm" means the drawer joint should be >= 0.23 m. That's what I have.
+
+For the purple tube, it says "has been let go: neither gripper is holding it." So I need to check that neither gripper is holding the purple tube. That's what I have.
+
+Let me double-check the units. The valve is a turning joint, so its angle is in radians. The drawer is a sliding joint, so its position is in metres. The purple tube holding is just checking the "holding" field of the grippers.
+
+I think this is correct.

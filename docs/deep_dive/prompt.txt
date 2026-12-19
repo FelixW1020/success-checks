@@ -1,0 +1,23 @@
+SYSTEM
+You write success checks for robot manipulation tasks. You are given how the scene's state is laid out, the objects in it and a rule that says when the task is done. Reply with one Python code block that defines `success(scene)`, returning True when the rule holds for that scene and False when it does not. You may import only `math`. Do not read files or print. Only your last code block is run.
+
+USER
+SCENE STATE
+`scene` is a dict with three keys.
+- scene["objects"][name] is {"pos": [x, y, z], "quat": [qx, qy, qz, qw]} for every object and fixture. Positions are in metres in the world frame: x points away from the robot, y points to the robot's left, z points up, and the table top is z = 0. `quat` is a unit quaternion, scalar last, that rotates the object's own axes into the world frame.
+- scene["joints"][name] is a number: metres for a sliding joint, radians for a hinged or turning joint. 0 is fully closed; for a turning joint 0 is its zero mark and the angle lies between -pi and pi.
+- scene["grippers"]["left"] and scene["grippers"]["right"] are each {"pos": [x, y, z], "holding": name or None}.
+
+IN THIS SCENE
+- `purple_tube`: a cylinder, radius 1.5 cm, height 11.5 cm. Its own z axis runs along its axis, out of its top. `pos` is its centre.
+- `green_cartridge`: a box, 12 cm (own x) by 8 cm (own y) by 4 cm (own z). Its own x axis points out of its front and its own z axis out of its top. `pos` is its centre.
+- `valve`: a turning joint that can point at any angle.
+- `drawer`: a sliding joint with 30 cm of travel.
+
+RULE
+The task is done when all of these hold:
+1. `valve` points at its -90 degree mark, within 10 degrees either way.
+2. `drawer` is open at least 23 cm.
+3. `purple_tube` has been let go: neither gripper is holding it.
+
+Write `success(scene)`.

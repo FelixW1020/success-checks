@@ -1,0 +1,8 @@
+/curriculum/
+/runs/
+.env
+__pycache__/
+.pytest_cache/
+.venv/
+/dist/
+.DS_Store
