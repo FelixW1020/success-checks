@@ -33,11 +33,16 @@ At 8,192 tokens the base model is shown at its better setting for that budget, t
 
 How to read this: most of the gain at 8,192 tokens is the model learning to finish inside the budget. The untrained model does well when it has twice the tokens to think. The gain at 16,384 tokens is the part that is better checks. With the adapter the model uses about 3,700 tokens a reply against about 7,000 without it.
 
+## Code and tasks
+
+- Code, task generator, grader and training scripts: https://github.com/FelixW1020/success-checks
+- The 852 tasks in Harbor format, as one zip: https://github.com/FelixW1020/success-checks/releases/download/v1.0/tasks.zip
+
 ## How to use it
 
 - Turn the model's thinking on. The adapter was trained that way.
 - Allow at least 8,192 tokens for the reply, thinking included. 16,384 removes cut-off replies.
-- Use the prompt format the adapter was trained on. The project repository builds it (`checks/gen.py`) and holds a full example prompt (`docs/deep_dive/prompt.txt`).
+- Use the prompt format the adapter was trained on. The [project repository](https://github.com/FelixW1020/success-checks) builds it (`checks/gen.py`) and holds a full example prompt (`docs/deep_dive/prompt.txt`).
 
 The files here are a standard PEFT LoRA adapter (`adapter_config.json` and `adapter_model.safetensors`), exported from the training service with its own converter. All scores above were measured on the training service. I have not yet loaded this export with Transformers and PEFT myself, so treat local loading as untested. The converter's documentation warns that attaching these adapters to the FP8 base model with some Transformers and PEFT versions casts the adapter to FP8 and changes its values, and that loading the base model dequantized first avoided this in their test.
 
