@@ -66,11 +66,40 @@ def test_reply_parsing():
     assert grade.grade_reply("The task is done when the mug is upright.", scenes, labels)["why"] == "no code"
 
 
+def test_replies_with_broken_fences_still_have_their_last_block_run():
+    """Shapes found in saved replies that scored 0 for their formatting alone."""
+    t = gen.make_task("place", 1_000_002)
+    scenes, labels = split(t)
+    good, bad = t["solution"], TRUE
+    score = lambda reply: grade.grade_reply(reply, scenes, labels)["score"]
+    assert score("%s```\n\nNow only the code block.\n\n```python\n%s```" % (bad, good)) == 1.0  # a closing mark with no opening one, then a block
+    assert score("%s```\n" % good) == 1.0                                 # the opening mark is missing
+    assert score("%s</think>\n" % good) == 1.0                            # a thinking mark left behind
+    assert score("%s```\n</think>\n%s```\n" % (bad, good)) == 1.0         # both, with the answer given twice
+    assert score("```" + good + "```") == 1.0                             # code straight after the mark
+    assert score("```python\n```python\n%s```" % good) == 1.0             # the opening mark twice
+    assert score("```python title=\"success.py\"\n%s```" % good) == 1.0   # more than a language after the mark
+    assert score("1. The code:\n   ```python\n%s   ```\n" % "".join("   " + l for l in good.splitlines(True))) == 1.0  # indented
+    assert score("```python\n%s" % good) == 1.0                           # never closed
+    assert score("```python\n%s```\nAgain:\n```python\ndef success(scene):\n    return (" % good) == 1.0  # a closed block beats an open one
+    assert score("```python\n%s```\n```python\n%s```" % (good, bad)) == 0.0  # still the last block, not the best one
+    assert score("Use ``` marks.\n```python\n%s```" % good) == 1.0        # backticks in a sentence are not a fence
+
+
+def test_ordinary_names_are_not_refused():
+    t = gen.make_task("place", 1_000_002)
+    scenes, labels = split(t)
+    code = "def helper(object, type, input):\n    return object\n" + t["solution"].replace("def success(scene):", "def success(scene):\n    vars = helper(scene, 1, 2)")
+    assert grade.grade(code, scenes, labels)["score"] == 1.0
+
+
 def test_grader_refuses_and_survives():
     t = gen.make_task("place", 1_000_002)
     scenes, labels = split(t)
     assert grade.grade("import os\n" + TRUE, scenes, labels)["why"] == "imports something other than math"
-    assert grade.grade("def success(scene):\n    return open('/etc/hosts')\n", scenes, labels)["why"] == "uses open"
+    res = grade.grade("def success(scene):\n    return open('/etc/hosts')\n", scenes, labels)
+    assert res["score"] == 0.0 and res["why"] == "never ran"  # `open` is not among the builtins the check is given
+    assert grade.grade("def success(scene):\n    return scene.open\n", scenes, labels)["why"] == "uses open"
     assert grade.grade("def success(scene):\n    return scene.__class__\n", scenes, labels)["why"] == "uses __class__"
     assert grade.grade("def success(scene)\n    return True\n", scenes, labels)["why"] == "syntax error"
     assert grade.grade("def success(scene):\n    return 1 / 0\n", scenes, labels)["score"] == 0.0
@@ -154,3 +183,42 @@ def test_novel_tasks_lead_with_a_condition_training_never_uses():
     for fam in gen.FAMILIES:  # and the training families never use one
         for seed in SEEDS:
             assert not new & set(gen.make_task(fam, seed, "train", "hard")["kinds"])
+
+
+def test_a_failed_save_is_tried_again():
+    import asyncio
+    import train
+
+    class Flaky:
+        def __init__(self, fails):
+            self.fails, self.calls = fails, 0
+
+        def save_weights(self, name, mode):
+            self.calls += 1
+            if self.calls <= self.fails:
+                raise TimeoutError("River did not answer")
+            return {"name": name, "mode": mode}
+
+    m = Flaky(2)
+    assert asyncio.run(train.save_weights(m, "run-step10", pause=0)) == {"name": "run-step10", "mode": "inference"} and m.calls == 3
+    m = Flaky(3)
+    try:
+        asyncio.run(train.save_weights(m, "run-step10", pause=0))
+        assert False, "the third failure must be raised"
+    except TimeoutError:
+        assert m.calls == 3
+
+
+def test_an_eval_that_stopped_short_is_noticed(tmp_path):
+    import gzip
+    import segments
+
+    def saved(played, **more):
+        p = tmp_path / "run.json.gz"
+        with gzip.open(p, "wt") as f:
+            json.dump(dict(more, tries_played=[{}] * played), f)
+        return str(p)
+
+    assert segments.short_of(saved(300, planned=816)) == (300, 816)
+    assert segments.short_of(saved(816, planned=816)) is None
+    assert segments.short_of(saved(748)) is None  # a file from before the count was saved

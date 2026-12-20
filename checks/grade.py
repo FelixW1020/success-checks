@@ -11,13 +11,17 @@ import json
 import re
 import subprocess
 import sys
+import textwrap
 
 BANNED = {"open", "exec", "eval", "compile", "input", "globals", "locals", "vars", "getattr", "setattr", "delattr",
           "breakpoint", "exit", "quit", "help", "memoryview", "type", "object", "super", "classmethod", "staticmethod", "mro"}
 # Attributes of generators, coroutines, frames, tracebacks and code objects. A running generator's frame leads back to
 # the grader's own frame, and from there to the real builtins and the labels on disk, so none of these may be touched.
 INTROSPECTION = ("gi_", "cr_", "ag_", "f_", "tb_", "co_")
-FENCE = re.compile(r"```[ \t]*([A-Za-z0-9_+-]*)[ \t]*\r?\n(.*?)```", re.S)
+MARK = re.compile(r"`{3,}")                                                # a code fence: three or more backticks
+TAG = re.compile(r"[ \t]*([A-Za-z0-9_+-]*)[ \t]*(?:\r?\n|\Z)")              # the rest of an opening mark's line
+INFO = re.compile(r"[ \t]*(python3?|py3?)\b[^\n`]*(?:\r?\n|\Z)", re.I)       # the same, with more after the language
+STRAY = re.compile(r"^[ \t]*</?think>[ \t]*\r?$\n?", re.M)                   # the model's own thinking marks
 
 # Runs in its own Python process: the code under test sees only `math` and a short list of builtins.
 RUNNER = r'''
@@ -25,6 +29,7 @@ import builtins, json, math, sys
 try:
     import resource
     resource.setrlimit(resource.RLIMIT_CPU, (10, 10))
+    resource.setrlimit(resource.RLIMIT_AS, (2 << 30, 2 << 30))  # 2 GiB; some systems (macOS) do not enforce this one
 except Exception:
     pass
 job = json.load(sys.stdin)
@@ -58,16 +63,47 @@ sys.stdout.write(json.dumps(out))
 '''
 
 
+def _parts(reply):
+    """A reply's fenced blocks, in order, the stretches of text outside them, and whether the last block was left open.
+    A mark opens a block when the rest of its line is empty or a language tag, or when the mark starts a line (code
+    written straight after the mark, as in "```import math", is kept as the block's first line). Inside a block the
+    next mark closes it, and a mark that carries a language tag also opens a new block there: a reply can lose a
+    closing mark, or begin after its opening one, and its last block must still be found. A block still open at the
+    end runs to the end."""
+    blocks, outside, cut, inside = [], [], 0, False
+    for m in MARK.finditer(reply):
+        starts_line = not reply[reply.rfind("\n", 0, m.start()) + 1:m.start()].strip()
+        tag = TAG.match(reply, m.end()) or (INFO.match(reply, m.end()) if starts_line else None)
+        if inside:
+            blocks.append(reply[cut:m.start()])
+            inside, cut = False, m.end()
+            if not (tag and tag.group(1)):
+                continue  # an ordinary closing mark
+        elif tag is None and not starts_line:
+            continue  # backticks in running text: not a fence
+        else:
+            outside.append(reply[cut:m.start()])
+        inside, cut = True, tag.end() if tag else m.end()
+    (blocks if inside else outside).append(reply[cut:])
+    return blocks, outside, inside
+
+
 def extract_code(reply):
-    """The code a reply asks us to run: its last fenced block that defines `success` (else its last fenced block). A
-    reply with no fence counts as code if it defines `success`. Returns None when there is nothing to run."""
-    blocks = [body for _, body in FENCE.findall(reply or "")]
+    """The code a reply asks us to run. In order: its last closed fenced block that defines `success`; a block left
+    open at the end, if that defines it; the text outside the blocks, if that defines it (a reply with no fence, or one
+    whose opening mark is missing); its last block. Returns None when there is nothing to run."""
+    blocks, outside, open_end = _parts(reply or "")
+    clean = lambda text: textwrap.dedent(STRAY.sub("", text))  # a block inside a list is indented
+    tail = clean(blocks.pop()) if open_end else ""
+    blocks = [clean(b) for b in blocks if b.strip()]
     for body in reversed(blocks):
         if "def success" in body:
             return body
-    if blocks:
-        return blocks[-1]
-    return reply if reply and "def success" in reply else None
+    rest = STRAY.sub("", "\n".join(outside))
+    for body in (tail, rest):
+        if "def success" in body:
+            return body
+    return blocks[-1] if blocks else (tail if tail.strip() else None)
 
 
 def _names(node):
@@ -80,8 +116,9 @@ def _names(node):
 def unsafe(code):
     """Why this code will not be run, or None when it may be. The limits match the instruction: only `math`.
     No name of any kind may start with two underscores, whether it is read, bound (a function, a parameter, an
-    `except ... as` name, an import) or looked up as an attribute; the names in BANNED may not be read or looked up; and
-    the attributes that lead from a running generator back to the grader's own frame may not be looked up."""
+    `except ... as` name, an import) or looked up as an attribute. The names in BANNED, and the attributes that lead
+    from a running generator back to the grader's own frame, may not be looked up as attributes. A plain variable may
+    be called `object` or `type`: the builtins of those names are not there to be reached (see RUNNER)."""
     try:
         tree = ast.parse(code)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
@@ -96,14 +133,10 @@ def unsafe(code):
         for name in _names(node):
             if name.startswith("__"):
                 return "uses " + name
-        read = [node.id] if isinstance(node, ast.Name) else []
         # an attribute is looked up by `x.name`, and also by a class pattern in a match statement: `case C(name=y)`
         attrs = [node.attr] if isinstance(node, ast.Attribute) else list(getattr(node, "kwd_attrs", None) or [])
-        for name in read + attrs:
-            if name in BANNED:
-                return "uses " + name
         for name in attrs:
-            if name.startswith(INTROSPECTION):
+            if name in BANNED or name.startswith(INTROSPECTION):
                 return "uses " + name
     return None
 
@@ -145,6 +178,6 @@ def grade_reply(reply, scenes, labels, timeout=30):
 if __name__ == "__main__":
     text = open(sys.argv[1]).read()
     rows = json.load(open(sys.argv[2]))
-    if unsafe(text) == "syntax error" and FENCE.search(text):
+    if unsafe(text) == "syntax error":
         text = extract_code(text)
     print(grade(text, [r["scene"] for r in rows], [r["label"] for r in rows])["score"])
