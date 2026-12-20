@@ -36,7 +36,7 @@ How to read this: most of the gain at 8,192 tokens is the model learning to fini
 ## Code and tasks
 
 - Code, task generator, grader and training scripts: https://github.com/FelixW1020/success-checks
-- The 852 tasks in Harbor format, as one zip: https://github.com/FelixW1020/success-checks/releases/download/v1.1/tasks.zip
+- The 852 tasks in Harbor format, as one zip: https://github.com/FelixW1020/success-checks/releases/download/v1.2/tasks.zip
 
 ## How to use it
 

@@ -24,7 +24,7 @@ It replies with one Python function, `success(scene)`. It has no tools and gets 
 
 **Why the answers can be trusted.** Each condition of a rule owns one part of the scene and can place it so the condition holds or fails, never within 6 mm or 2 degrees of the boundary the rule draws. A scene is done exactly when every condition was placed to hold. The reference function labels each scene independently, and the scene is kept only when the two agree. Among the 12 not-done scenes, every condition fails on its own at least once.
 
-**What the grader refuses.** A reply is run in its own Python process that has `math` and a short list of builtins. It is not run, and scores 0, if it imports anything else, uses any name that starts with two underscores, or looks up the attributes that lead from a running generator back to the grader's own frame. The grader first published here (release v1.0) missed that last group, and private names imported from `math`. A check on 20 December found six ways to write a reply that read the answer file through those gaps and scored 1.0 without solving the task; they are now unit tests. None of the 25,548 saved model replies tried any of them, and the fixed grader gives every saved reply the score the old one gave. This guards the setting used here, one reply and no tools. Under Harbor an agent with a shell in the task's container can change the container itself, as with any task that is verified where the agent worked.
+**What the grader refuses.** A reply is run in its own Python process that has `math` and a short list of builtins. It is not run, and scores 0, if it imports anything else, uses any name that starts with two underscores, or looks up the attributes that lead from a running generator back to the grader's own frame. The grader first published here (release v1.0) missed that last group, and private names imported from `math`. A check on 20 December found six ways to write a reply that read the answer file through those gaps and scored 1.0 without solving the task; they are now unit tests. None of the 25,548 saved model replies tried any of them. This guards the setting used here, one reply and no tools. Under Harbor an agent with a shell in the task's container can change the container itself, as with any task that is verified where the agent worked.
 
 ## Six families, two levels
 A `basic` task has its family's own one to four conditions. A `hard` task adds two or three conditions from other families. The eval and the training list are half of each.
@@ -65,7 +65,12 @@ At the 16,384-token limit with thinking on for both:
 | `test_reworded` | 88.5% | 92.1% | +3.7 (0.2 to 7.3) |
 | `test_novel` | 89.4% | 94.4% | +5.0 (1.4 to 8.4) |
 
-**Re-grade (20 December).** Every number on this page recomputes exactly from the saved run files with `score.py`. Grading all 24,012 saved tries again from their saved replies reproduces 24,005 of the recorded scores. The other 7 were recorded as 0 because the grader's child process gave nothing back on the laptop at the time; graded again, all 7 score above 0 and five score 1.0. The tables keep the scores as recorded. With the 7 corrected, `test_reworded` at 8,192 tokens would read 90.0% (+21.7) and `test` at 16,384 tokens 95.2% (+6.2); no other figure in the tables moves. The grader now starts the child process a second time when it gives nothing back.
+**Re-grade (20 December).** Every number on this page recomputes exactly from the saved run files with `score.py`. Grading all 24,012 saved tries again from their saved replies, with the grader as it is now, reproduces 23,925 of the recorded scores. The other 87 were all recorded as 0 and score more now, and in none of them was the model's answer the reason:
+- 7: the grader's child process gave nothing back on the laptop at the time. The grader now tries a second time.
+- 77: the reply's code was whole but its code fence was not (a closing mark with no opening one, a thinking mark left in the reply, an indented block, code written straight after the mark), and the first grader ran the wrong stretch of text. 72 of the 77 are in the second thinking-on segment, the one discarded for losing the format of its replies.
+- 3: the reply named a variable `object`, which the first grader refused. All three are in that segment too.
+
+The tables keep the scores as recorded. Corrected, the final weights would read 95.4% on `test` at 16,384 tokens (gain +6.4, interval 3.9 to 8.9) and 90.0% on `test_reworded` at 8,192 (gain +21.7); the earlier thinking-off weights 88.5% and 84.2% in place of 88.3% and 84.0%; and the discarded second segment 57.7% in place of 49.7% on the eval list. No base-model figure in the tables moves.
 
 To score them: `python3 evaluate.py --name test-base --tasks data/test.json --think 8192`, the same with `--thinking 1 --checkpoint <river:// path>` for the trained weights, then `python3 score.py runs/test-base.json.gz runs/test-final.json.gz`. Add `--think 16384 --thinking 1` to both for the larger budget.
 
@@ -93,16 +98,16 @@ To score them: `python3 evaluate.py --name test-base --tasks data/test.json --th
 ```
 This takes about 10 minutes on a laptop and needs Python 3.9 or newer, plus pytest (or uv) for the unit tests.
 
-The paid steps need Python 3.12 or newer for the River client (`python3 -m pip install -r requirements.txt`) and a `RIVER_API_KEY`: copy `.env.example` to `.env` and fill it in; the scripts read that file themselves. `SC_STOP_AT` caps total spend, default $20:
+The paid steps need Python 3.12 or newer for the River client (`python3 -m pip install -r requirements.txt`) and a `RIVER_API_KEY`: copy `.env.example` to `.env` and fill it in; the scripts read that file themselves. `SC_STOP_AT` caps total spend, default $20, and `evaluate.py` does not replace a saved run unless `--overwrite` is given:
 ```
 python3 evaluate.py --name probe --per-family 5 --tries 8 --max-usd 2   # first look: 30 tasks, 240 tries
 python3 evaluate.py --name base --think 8192                            # the full eval: 204 tasks, 4 tries each
 SC_STOP_AT=40 python3 segments.py --name think --segments 1 --thinking 1 --stop-at 30   # the final recipe: 10 GRPO steps, then the eval (about $17)
 ```
-With Docker running, any task also runs under Harbor: `harbor run -p curriculum/eval/place -a oracle`. All 852 folders scored 1.0 this way with Harbor 0.30.0 at release v1.0. After the grader fix, 42 of them (one per family from each of the seven lists) were run again and all scored 1.0, and the cheating reply that scored 1.0 on a v1.0 folder scored 0.
+With Docker running, any task also runs under Harbor: `harbor run -p curriculum/eval/place -a oracle`. All 852 folders scored 1.0 this way with Harbor 0.30.0 at release v1.0. After the grader fixes of 20 December, two samples of 42 (one per family from each of the seven lists) were run again and all 84 scored 1.0; the cheating reply that scored 1.0 on a v1.0 folder scored 0, and a reply with a broken code fence around a right answer scored 1.0.
 
 ## The tasks as a download
-All 852 Harbor tasks are in one zip on the [v1.1 release](https://github.com/FelixW1020/success-checks/releases/tag/v1.1): https://github.com/FelixW1020/success-checks/releases/download/v1.1/tasks.zip . `./reproduce.sh --free` rebuilds the same folders from seeds. The v1.0 zip holds the same tasks with the first grader; only `tests/grade.py` in each folder differs.
+All 852 Harbor tasks are in one zip on the [v1.2 release](https://github.com/FelixW1020/success-checks/releases/tag/v1.2): https://github.com/FelixW1020/success-checks/releases/download/v1.2/tasks.zip . `./reproduce.sh --free` rebuilds the same folders from seeds. The v1.0 and v1.1 zips hold the same tasks with earlier graders; only `tests/grade.py` in each folder differs.
 
 ## The trained weights
 The final LoRA adapter (rank 32, 5.1 GB, for `Qwen/Qwen3.6-35B-A3B-FP8`) is at https://huggingface.co/swim2433/success-checks-qwen3.6-35b-lora with a model card. All scores here were measured on the training service's copy. The export's file headers were checked against the base model: each of its 30,970 adapted layers names a base weight of matching shape. Loading it with Transformers and PEFT is untested.
@@ -114,6 +119,10 @@ The final LoRA adapter (rank 32, 5.1 GB, for `Qwen/Qwen3.6-35B-A3B-FP8`) is at h
 - A recipe that keeps improving past 10 steps with thinking on. A second segment broke the model's reply format.
 - A repeat of the final run with another seed. The final weights come from one run.
 - A hand-ordered curriculum; `train.py` trains on an even mix of families and levels.
+
+## Known flaws
+- One sentence of the second wording is ambiguous. "On top of" is reworded as "its centre is above the support's top face", and some replies read "above" as "higher than" and leave out the footprint test. On `test_reworded` at 16,384 tokens, replies accept 12% (base model) and 5% (final weights) of the scenes that fail only by footprint, against 1% and 0% in the usual wording. It costs both models a few tenths of a point on that list and was found after the list was scored, so the list is unchanged.
+- All experiments were run with the first grader. Its faults are listed above with their effect on each number; a new training run would see slightly different rewards.
 
 ## Credits and license
 MIT, see `LICENSE`. `evaluate.py` and `checks/ledger.py` are adapted from the fellowship's Connect 4+ GRPO reference, which is MIT licensed; its notice is kept in `LICENSE-reference`.
