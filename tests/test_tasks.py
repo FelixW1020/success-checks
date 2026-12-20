@@ -79,6 +79,48 @@ def test_grader_refuses_and_survives():
     assert grade.grade(changed, scenes, labels)["score"] == 0.0  # each scene is a fresh copy, so this is just always True
 
 
+def test_grader_refuses_ways_out_of_the_sandbox():
+    """Replies that reach for the grader's own frame or the import machinery, and through them the labels on disk.
+    Each of these scored 1.0 without solving the task before the grader refused them."""
+    t = gen.make_task("place", 1_000_002)
+    scenes, labels = split(t)
+    tail = "    return f.f_builtins['open'] is not None\n"
+    ways = {
+        "generator frame": "def success(scene):\n    g = (g.gi_frame.f_back.f_back for _ in [0])\n    f = next(g)\n" + tail,
+        "coroutine frame": ("async def co(box):\n    return box[0].cr_frame.f_back.f_back\ndef success(scene):\n    box = []\n"
+                            "    c = co(box)\n    box.append(c)\n    try:\n        c.send(None)\n"
+                            "    except StopIteration as e:\n        f = e.value\n" + tail),
+        "class list": "def success(scene):\n    return Exception.mro()[-1] is not None\n",
+        "import machinery": "from math import __loader__ as L\ndef success(scene):\n    return L is not None\n",
+        "module spec": "from math import __spec__ as s\ndef success(scene):\n    return s is not None\n",
+    }
+    if sys.version_info >= (3, 10):  # a class pattern reads an attribute without writing `x.name`
+        ways["class pattern"] = ("def success(scene):\n    match success:\n        case dict(__globals__=g):\n            return True\n"
+                                 "    return False\n")
+    for what, code in ways.items():
+        res = grade.grade(code, scenes, labels)
+        assert res["score"] == 0.0 and res["why"] not in ("ran", "never ran"), (what, res["why"])
+    # ordinary code that only looks similar still runs
+    fine = "from math import sqrt, pi\ndef success(scene):\n    f_ok = co_planar = sqrt(4) == 2 and pi > 3\n    return f_ok and co_planar\n"
+    assert grade.grade(fine, scenes, labels)["why"] == "ran"
+
+
+def test_grader_starts_the_child_again_when_it_gives_nothing_back(monkeypatch):
+    """A check that is fine must not score 0 because its child process failed to start or was too slow once."""
+    t = gen.make_task("place", 1_000_002)
+    scenes, labels = split(t)
+    real, calls = grade.subprocess.run, []
+
+    def flaky(*args, **kw):
+        calls.append(1)
+        if len(calls) == 1:
+            raise grade.subprocess.TimeoutExpired(args[0], kw.get("timeout"))
+        return real(*args, **kw)
+
+    monkeypatch.setattr(grade.subprocess, "run", flaky)
+    assert grade.grade(t["solution"], scenes, labels)["score"] == 1.0 and len(calls) == 2
+
+
 def test_transfer_tasks_are_gradable_and_reproducible():
     for split_name, fams, seed0 in (("reworded", gen.FAMILIES, 600_000), ("novel", gen.NOVEL, 700_000)):
         for fam in fams:

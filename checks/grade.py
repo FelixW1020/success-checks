@@ -13,7 +13,10 @@ import subprocess
 import sys
 
 BANNED = {"open", "exec", "eval", "compile", "input", "globals", "locals", "vars", "getattr", "setattr", "delattr",
-          "breakpoint", "exit", "quit", "help", "memoryview", "type", "object", "super", "classmethod", "staticmethod"}
+          "breakpoint", "exit", "quit", "help", "memoryview", "type", "object", "super", "classmethod", "staticmethod", "mro"}
+# Attributes of generators, coroutines, frames, tracebacks and code objects. A running generator's frame leads back to
+# the grader's own frame, and from there to the real builtins and the labels on disk, so none of these may be touched.
+INTROSPECTION = ("gi_", "cr_", "ag_", "f_", "tb_", "co_")
 FENCE = re.compile(r"```[ \t]*([A-Za-z0-9_+-]*)[ \t]*\r?\n(.*?)```", re.S)
 
 # Runs in its own Python process: the code under test sees only `math` and a short list of builtins.
@@ -67,8 +70,18 @@ def extract_code(reply):
     return reply if reply and "def success" in reply else None
 
 
+def _names(node):
+    """Every name a node reads or binds, and every attribute it looks up."""
+    one = [getattr(node, f, None) for f in ("id", "attr", "name", "asname", "arg", "rest")]
+    many = [x for f in ("names", "kwd_attrs") for x in getattr(node, f, None) or []]
+    return [x for x in one + many if isinstance(x, str)]
+
+
 def unsafe(code):
-    """Why this code will not be run, or None when it may be. The limits match the instruction: only `math`."""
+    """Why this code will not be run, or None when it may be. The limits match the instruction: only `math`.
+    No name of any kind may start with two underscores, whether it is read, bound (a function, a parameter, an
+    `except ... as` name, an import) or looked up as an attribute; the names in BANNED may not be read or looked up; and
+    the attributes that lead from a running generator back to the grader's own frame may not be looked up."""
     try:
         tree = ast.parse(code)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
@@ -76,23 +89,38 @@ def unsafe(code):
     for node in ast.walk(tree):
         if isinstance(node, ast.Import) and any(a.name != "math" for a in node.names):
             return "imports something other than math"
-        if isinstance(node, ast.ImportFrom) and node.module != "math":
+        if isinstance(node, ast.ImportFrom) and (node.module != "math" or node.level):
             return "imports something other than math"
-        name = node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else None
-        if name and (name.startswith("__") or name in BANNED):
-            return "uses " + name
+        if isinstance(node, ast.ImportFrom) and any(a.name.startswith("_") for a in node.names):
+            return "imports a private name from math"  # `from math import __loader__` hands over the import machinery
+        for name in _names(node):
+            if name.startswith("__"):
+                return "uses " + name
+        read = [node.id] if isinstance(node, ast.Name) else []
+        # an attribute is looked up by `x.name`, and also by a class pattern in a match statement: `case C(name=y)`
+        attrs = [node.attr] if isinstance(node, ast.Attribute) else list(getattr(node, "kwd_attrs", None) or [])
+        for name in read + attrs:
+            if name in BANNED:
+                return "uses " + name
+        for name in attrs:
+            if name.startswith(INTROSPECTION):
+                return "uses " + name
     return None
 
 
 def run(code, scenes, timeout=30):
-    """success(scene) for every scene: True, False, or None where it raised or never returned."""
+    """success(scene) for every scene: True, False, or None where it raised or never returned. A child process that
+    gives nothing back at all is started once more: on a busy machine that can happen to code that is fine."""
     job = json.dumps({"code": code, "scenes": [json.dumps(s) for s in scenes]})
-    try:
-        p = subprocess.run([sys.executable, "-I", "-c", RUNNER], input=job, capture_output=True, text=True, timeout=timeout)
-        out = json.loads(p.stdout)
-    except (subprocess.TimeoutExpired, ValueError):
-        return [None] * len(scenes)
-    return out if isinstance(out, list) and len(out) == len(scenes) else [None] * len(scenes)
+    for _ in range(2):
+        try:
+            p = subprocess.run([sys.executable, "-I", "-c", RUNNER], input=job, capture_output=True, text=True, timeout=timeout)
+            out = json.loads(p.stdout)
+        except (subprocess.TimeoutExpired, ValueError):
+            continue
+        if isinstance(out, list) and len(out) == len(scenes):
+            return out
+    return [None] * len(scenes)
 
 
 def grade(code, scenes, labels, timeout=30):
