@@ -58,5 +58,7 @@ def report(a, b=None, seed=7):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        raise SystemExit("usage: python3 score.py runs/first.json.gz [runs/second.json.gz]")
     runs = [load(p) for p in sys.argv[1:3]]
     print(json.dumps(report(*runs), indent=1))

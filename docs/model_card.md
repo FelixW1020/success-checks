@@ -36,7 +36,7 @@ How to read this: most of the gain at 8,192 tokens is the model learning to fini
 ## Code and tasks
 
 - Code, task generator, grader and training scripts: https://github.com/FelixW1020/success-checks
-- The 852 tasks in Harbor format, as one zip: https://github.com/FelixW1020/success-checks/releases/download/v1.0/tasks.zip
+- The 852 tasks in Harbor format, as one zip: https://github.com/FelixW1020/success-checks/releases/download/v1.1/tasks.zip
 
 ## How to use it
 
@@ -44,7 +44,7 @@ How to read this: most of the gain at 8,192 tokens is the model learning to fini
 - Allow at least 8,192 tokens for the reply, thinking included. 16,384 removes cut-off replies.
 - Use the prompt format the adapter was trained on. The [project repository](https://github.com/FelixW1020/success-checks) builds it (`checks/gen.py`) and holds a full example prompt (`docs/deep_dive/prompt.txt`).
 
-The files here are a standard PEFT LoRA adapter (`adapter_config.json` and `adapter_model.safetensors`), exported from the training service with its own converter. All scores above were measured on the training service. I have not yet loaded this export with Transformers and PEFT myself, so treat local loading as untested. The converter's documentation warns that attaching these adapters to the FP8 base model with some Transformers and PEFT versions casts the adapter to FP8 and changes its values, and that loading the base model dequantized first avoided this in their test.
+The files here are a standard PEFT LoRA adapter (`adapter_config.json` and `adapter_model.safetensors`), exported from the training service with its own converter. All scores above were measured on the training service. A check of the file headers shows that each of the 30,970 adapted layers names a weight in the base model with a matching shape, at rank 32. I have not yet loaded this export with Transformers and PEFT myself, so treat local loading as untested. The converter's documentation warns that attaching these adapters to the FP8 base model with some Transformers and PEFT versions casts the adapter to FP8 and changes its values, and that loading the base model dequantized first avoided this in their test.
 
 ## Training
 

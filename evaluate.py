@@ -38,6 +38,7 @@ def main():
     ap.add_argument("--temperature", type=float, default=1.0)
     ap.add_argument("--max-usd", type=float, default=5.0)
     a = ap.parse_args()
+    key = env.river_key()
 
     import river_client as river
     from river_client import rl
@@ -91,7 +92,7 @@ def main():
                 print("max-usd reached; stopping", flush=True)
                 break
 
-    with closing(river.Client(api_key=os.environ["RIVER_API_KEY"])) as client, \
+    with closing(river.Client(api_key=key)) as client, \
             client.session(experiment=f"success-checks-{a.name}", role="eval") as session:
         try:
             asyncio.run(go(session))

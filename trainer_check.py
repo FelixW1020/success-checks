@@ -6,7 +6,6 @@
 Prints what River reports about worker capacity and what it answers to the example. Exit code 0 means the trainer took
 the example, so train.py can run. An accepted example costs well under a hundredth of a cent."""
 import argparse
-import os
 import sys
 import time
 from contextlib import closing
@@ -15,8 +14,6 @@ from checks import env
 
 env.load()
 
-from checks.river_env import MODEL  # noqa: E402
-
 
 def main():
     ap = argparse.ArgumentParser()
@@ -24,8 +21,11 @@ def main():
     ap.add_argument("--every", type=float, default=30)
     ap.add_argument("--create-wait", type=float, default=240, help="seconds to wait for River to create the model")
     a = ap.parse_args()
+    key = env.river_key()
 
     import river_client as river
+
+    from checks.river_env import MODEL
     from river_client.renderers import get_renderer
 
     tok = get_renderer(MODEL, thinking=False).tokenizer
@@ -33,7 +33,7 @@ def main():
              "weights": [0.0, 0.0, 0.5, 0.5, 0.0, 0.0]}
     start, last = time.time(), None
     stamp = lambda: time.strftime("%H:%M:%S")
-    with closing(river.Client(api_key=os.environ["RIVER_API_KEY"])) as client:
+    with closing(river.Client(api_key=key)) as client:
         while True:
             capacity = []
             try:  # a fresh session each time: River may refuse to create the model at all

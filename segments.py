@@ -15,6 +15,7 @@ import subprocess
 import sys
 
 import score
+from checks import env
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -36,6 +37,8 @@ def main():
     ap.add_argument("--eval-max-usd", type=float, default=8.0, help="spending cap for each eval; an eval that reaches it stops short of the full list")
     ap.add_argument("--thinking", type=int, default=0, help="1: train and score with the model's built-in thinking on")
     a = ap.parse_args()
+    env.load()
+    env.river_key()  # say what is missing here, before the first segment starts
 
     row, ckpt, best = 0, None, None
     for k in range(1, a.segments + 1):

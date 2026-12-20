@@ -74,6 +74,7 @@ def main():
           f"(up to {4 * need} rows if many groups are dropped). First {need} rows by family: {mix}")
     if a.plan:
         return
+    key = env.river_key()
     os.makedirs(run_dir, exist_ok=True)
     json.dump(tasks, open(rows_file, "w"))
     rows = [dict(t, index=i, **({} if a.reward == "score" else {"shape": a.reward})) for i, t in enumerate(tasks)]
@@ -155,7 +156,7 @@ def main():
             ck.flush()
         return ledger.usd(prompt=p - c, cached=c, completion=g)
 
-    with closing(river.Client(api_key=os.environ["RIVER_API_KEY"])) as client, \
+    with closing(river.Client(api_key=key)) as client, \
             client.session(experiment=f"success-checks-{a.name}", role="train") as session:
         asyncio.run(go(session))
 
