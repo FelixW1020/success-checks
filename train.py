@@ -14,6 +14,7 @@ import argparse
 import asyncio
 import json
 import os
+import sys
 from contextlib import closing
 
 from checks import env
@@ -35,6 +36,24 @@ class ScoreSpread:
         return "score-spread-v1"
 
 
+LOST = ("The steps are trained and on the ledger, but this run has no inference checkpoint for step %d. River keeps the "
+        "trainer's own copy of each step's adapter for about 24 hours, and its training checkpoints for longer: look "
+        "under Checkpoints in River Console.")
+
+
+async def save_weights(model, name, tries=3, pause=20.0):
+    """Save an inference checkpoint, trying again when River fails. It matters most after the last step: running this
+    script again cannot repeat that save, because the trainer has no steps left to yield."""
+    for attempt in range(1, tries + 1):
+        try:
+            return model.save_weights(name, mode="inference")
+        except Exception as e:  # River's client raises its own error types
+            print(f"saving {name} failed (try {attempt} of {tries}): {e!r}", file=sys.stderr, flush=True)
+            if attempt == tries:
+                raise
+            await asyncio.sleep(pause)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--name", required=True)
@@ -48,7 +67,8 @@ def main():
     ap.add_argument("--rank", type=int, default=32, help="LoRA rank")
     ap.add_argument("--think", type=int, default=4096, help="reply limit in tokens; a cut-off reply scores 0")
     ap.add_argument("--save-every", type=int, default=5)
-    ap.add_argument("--stop-at", type=float, default=ledger.STOP_AT)
+    ap.add_argument("--stop-at", type=float, default=ledger.STOP_AT,
+                    help="ledger total (USD) at which training stops; never above SC_STOP_AT")
     ap.add_argument("--seed", type=int, default=30)
     ap.add_argument("--plan", action="store_true", help="print the planned rows and exit")
     ap.add_argument("--init-from", default=None, help="river:// inference checkpoint loaded into the LoRA before step 1")
@@ -113,7 +133,7 @@ def main():
             async for step in trainer.run(rows, steps=a.steps):
                 last_seen = step.n
                 counted += await record(step, model)
-                if ledger.total() > a.stop_at:
+                if ledger.total() > min(a.stop_at, ledger.STOP_AT):
                     print("ledger stop line reached", flush=True)
                     break
         finally:  # attempts River sampled for a step that never finished still cost money: put them on the ledger
@@ -124,9 +144,20 @@ def main():
                 ledger.add(f"train {a.name}: sampling outside finished steps", extra, tokens={"prompt": p, "cached": c, "generated": g})
         done = [json.loads(x) for x in open(os.path.join(run_dir, "checkpoints.jsonl")) if x.strip()]
         if last_seen is not None and (not done or done[-1]["step"] != last_seen):  # the rows ran out before --steps
-            ckpt = model.save_weights(f"{a.name}-step{last_seen}", mode="inference")
-            ck.write(json.dumps({"step": last_seen, "path": ckpt.path}) + "\n")
-            ck.flush()
+            await keep(last_seen, model)
+        logged = [json.loads(x) for x in open(os.path.join(run_dir, "steps.jsonl")) if x.strip()]
+        if last_seen is None and logged and (not done or done[-1]["step"] < logged[-1]["step"]) \
+                and (logged[-1]["step"] % a.save_every == 0 or logged[-1]["step"] == a.steps):
+            raise SystemExit(LOST % logged[-1]["step"])  # an earlier run trained this step and then failed to save it
+
+    async def keep(n, model):
+        """Save step n's weights and note where they are."""
+        try:
+            ckpt = await save_weights(model, f"{a.name}-step{n}")
+        except Exception:
+            raise SystemExit(LOST % n)
+        ck.write(json.dumps({"step": n, "path": ckpt.path}) + "\n")
+        ck.flush()
 
     async def record(step, model):
         """Log one finished step and save its weights when due. Returns the step's sampling cost."""
@@ -151,9 +182,7 @@ def main():
         log.write(json.dumps(rec) + "\n")
         log.flush()
         if step.n % a.save_every == 0 or step.n == a.steps:
-            ckpt = model.save_weights(f"{a.name}-step{step.n}", mode="inference")
-            ck.write(json.dumps({"step": step.n, "path": ckpt.path}) + "\n")
-            ck.flush()
+            await keep(step.n, model)
         return ledger.usd(prompt=p - c, cached=c, completion=g)
 
     with closing(river.Client(api_key=key)) as client, \

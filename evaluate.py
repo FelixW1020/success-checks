@@ -37,8 +37,12 @@ def main():
     ap.add_argument("--thinking", type=int, default=0)
     ap.add_argument("--temperature", type=float, default=1.0)
     ap.add_argument("--max-usd", type=float, default=5.0)
+    ap.add_argument("--overwrite", action="store_true", help="replace runs/<name>.json.gz if it exists")
     a = ap.parse_args()
     key = env.river_key()
+    out_path = os.path.join(HERE, "runs", f"{a.name}.json.gz")
+    if os.path.exists(out_path) and not a.overwrite:  # a saved run is the evidence for a reported number
+        raise SystemExit(f"runs/{a.name}.json.gz already holds a saved run. Use another --name, or --overwrite to replace it.")
 
     import river_client as river
     from river_client import rl
@@ -98,10 +102,15 @@ def main():
             asyncio.run(go(session))
         finally:
             ledger.add(f"evaluate {a.name}", spent, tries=len(out), checkpoint=a.checkpoint, tokens=counters)
-            os.makedirs(os.path.join(HERE, "runs"), exist_ok=True)
-            with gzip.open(os.path.join(HERE, "runs", f"{a.name}.json.gz"), "wt") as f:
-                json.dump({"name": a.name, "checkpoint": a.checkpoint, "think": a.think, "thinking": a.thinking,
-                           "temperature": a.temperature, "tries": a.tries, "usd": round(spent, 3), "tokens": counters, "tries_played": out}, f)
+            planned = len(rows) * a.tries
+            if out:  # a run that played nothing leaves no file, and does not replace one
+                os.makedirs(os.path.join(HERE, "runs"), exist_ok=True)
+                with gzip.open(out_path, "wt") as f:
+                    json.dump({"name": a.name, "checkpoint": a.checkpoint, "think": a.think, "thinking": a.thinking,
+                               "temperature": a.temperature, "tries": a.tries, "usd": round(spent, 3), "tokens": counters,
+                               "planned": planned, "complete": len(out) == planned, "tries_played": out}, f)
+            if len(out) < planned:
+                print(f"INCOMPLETE: {len(out)} of {planned} tries were played. Scores from this file cover part of the list.", flush=True)
     print(json.dumps(summarize(out), indent=1))
     print("usd", round(spent, 3), "ledger", round(ledger.total(), 2))
 
